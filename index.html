@@ -148,7 +148,7 @@ input:focus,select:focus,textarea:focus{outline:3px solid var(--ring);outline-of
 .checkline{display:flex;align-items:center;gap:8px;font-weight:600;font-size:.92rem;cursor:pointer}
 .checkline input{width:auto;accent-color:var(--teal)}
 .fld{display:block;margin-bottom:13px}
-.fld span{font-weight:700;font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;margin-bottom:5px;color:#ffffff}
+.fld span{display:block;font-weight:700;font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;margin-bottom:5px;color:var(--soft)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
 .inline-form{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 0}
 .inline-form input,.inline-form select{width:auto;flex:1;min-width:130px}
@@ -311,6 +311,12 @@ input:focus,select:focus,textarea:focus{outline:3px solid var(--ring);outline-of
 .lug-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-right:64px}
 .lug-head strong{font-family:'Space Grotesk';font-size:.95rem;min-width:0;overflow-wrap:anywhere}
 .lug-items{display:flex;flex-direction:column;gap:6px;margin-top:2px}
+.lug-cat{display:flex;align-items:center;gap:8px;margin:8px 0 2px;padding:6px 9px;border-radius:10px;
+  background:color-mix(in srgb,var(--sky) 9%,var(--card2));border:1px dashed var(--line2)}
+.lug-cat.none{background:var(--card2)}
+.lug-cat strong{font-family:'Space Grotesk';font-size:.82rem;flex:1;min-width:0;overflow-wrap:anywhere}
+.lug-cat .cnt{font-size:.72rem;color:var(--soft);font-weight:700}
+.lug-cat-tools{display:flex;gap:4px}
 .litem{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:10px;background:var(--card2);transition:.15s}
 .litem:hover{transform:translateX(2px)}
 .litem.done{opacity:.65}
@@ -320,6 +326,7 @@ input:focus,select:focus,textarea:focus{outline:3px solid var(--ring);outline-of
 .litem .tools{margin-left:auto;display:flex;gap:4px}
 .mini-form{margin:6px 0 0}
 .mini-form input{padding:8px 10px;font-size:.87rem}
+.mini-form select{padding:8px 10px;font-size:.85rem}
 .add-card{border:2px dashed var(--line2);border-radius:20px;background:transparent;box-shadow:none;cursor:pointer;
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:26px;min-height:180px;
   transition:.2s;font-family:'Space Grotesk';font-weight:600;font-size:.9rem;color:var(--soft)}
@@ -668,8 +675,6 @@ function travelerName(r,id){ const t=(r.travelers||[]).find(t=>t.id===id); retur
 function syncParticipants(r){ if((r.travelers||[]).length) r.participants=r.travelers.length; else r.participants=Math.max(1,parseInt(r.participants)||1); }
 
 // ====== LOGICA "AVANZA" ======
-// avanza = pagato - quota propria. Se hai già pagato la tua quota -> in pari (niente avanza).
-// "a testa" = avanza diviso tra gli ALTRI viaggiatori (n-1).
 function advanceInfo(paid, share, n){
   const adv=Math.round((paid-share)*100)/100;
   if(adv>0.005){
@@ -692,6 +697,8 @@ function advanceBadgeHTML(paid, share, n){
   return '';
 }
 
+// NOTA: Firebase NON salva gli array vuoti. Qui inizializziamo gli array mancanti
+// solo in memoria (senza marcarli "changed"), altrimenti si innescherebbe un loop di scritture.
 function migrateRoadmap(r){
   let changed = false;
   if(r.type!=='trip') return false;
@@ -722,16 +729,24 @@ function migrateRoadmap(r){
   ['ticketsCost','fuelCost','tolls','parking'].forEach(k=>{
     if(td[k]!==undefined){ const c=num(td[k]); if(td[k]!==c){ td[k]=c; changed=true; } }
   });
-  if(!r.travelers){ r.travelers=[]; changed=true; }
+
+  // Valigie: garantisce items + categorie (fix bug "non aggiunge oggetti")
+  if(!r.luggage) r.luggage=[];
+  r.luggage=r.luggage.map(l=>({
+    ...l,
+    items:(l.items||[]).map(it=>({...it,qty:Math.max(1,parseInt(it.qty)||1),done:!!it.done,categoryId:it.categoryId||''})),
+    categories:(l.categories||[]).map(c=>typeof c==='string'?{id:uid(),name:c}:{id:c.id||uid(),name:c.name||''})
+  }));
+
+  if(!r.travelers) r.travelers=[];
   r.travelers=r.travelers.map(t=>{
     if(typeof t==='string'){ changed=true; return {id:uid(),name:t}; }
     if(!t.id){ changed=true; return {...t,id:uid()}; }
     return t;
   });
-  if(!r.restaurants){ r.restaurants=[]; changed=true; }
+  if(!r.restaurants) r.restaurants=[];
   r.restaurants=r.restaurants.map(rs=>{
     const c=num(rs.cost); if(rs.cost!==c)changed=true;
-    if(!rs.payers){ rs.payers=[]; changed=true; }
     const payers=(rs.payers||[]).map(p=>{
       const a=num(p.amount); if(p.amount!==a)changed=true;
       return {travelerId:p.travelerId||'',amount:a};
@@ -801,8 +816,6 @@ function calcExpenses(r){
   return {all,auto,manual,total};
 }
 
-// Saldi: quota = totale / viaggiatori (resta intera).
-// "avanza" = pagato - quota (solo se positivo). Include spese manuali + contributi ristoranti.
 function calcBalances(r,total){
   const trav=r.travelers||[];
   if(!trav.length) return null;
@@ -1427,6 +1440,8 @@ function addFlight(id,dir){
     <div class="fld"><span>Note</span><textarea id="fNote" placeholder="Es. Bagaglio incluso"></textarea></div>
   `,()=>{
     const r=find(id); if(!r) return;
+    if(!r.flightsOut) r.flightsOut=[];
+    if(!r.flightsBack) r.flightsBack=[];
     const f={from:$('#fFrom').value.trim(),to:$('#fTo').value.trim(),date:$('#fDate').value,time:$('#fTime').value.trim(),airline:$('#fAirline').value.trim(),flightNo:$('#fNo').value.trim(),cost:num($('#fCost').value),note:$('#fNote').value.trim()};
     if(dir==='out') r.flightsOut.push(f); else r.flightsBack.push(f);
     save(); closeModal(); renderDetail(); toast('Volo aggiunto!');
@@ -1494,6 +1509,7 @@ function addHotel(id){
     <div class="fld"><span>Note</span><textarea id="hNote"></textarea></div>
   `,()=>{
     const r=find(id); if(!r) return;
+    if(!r.hotels) r.hotels=[];
     r.hotels.push({name:$('#hName').value.trim(),link:$('#hLink').value.trim(),cost:num($('#hCost').value),note:$('#hNote').value.trim()});
     save(); closeModal(); renderDetail(); toast('Hotel aggiunto!');
   });
@@ -1718,7 +1734,7 @@ function renderItineraryTab(r){
     }).join('')||'<div class="empty-mini">Nessun giorno pianificato.</div>'}
   </div>`;
 }
-function addDay(id){ const r=find(id); if(!r) return; r.days.push({date:iso(new Date()),activities:[]}); save(); renderDetail(); }
+function addDay(id){ const r=find(id); if(!r) return; if(!r.days) r.days=[]; r.days.push({date:iso(new Date()),activities:[]}); save(); renderDetail(); }
 function updateDayDate(id,di,val){ const r=find(id); if(!r) return; r.days[di].date=val; save(); renderDetail(); }
 function deleteDay(id,di){
   if(!confirm('Eliminare questo giorno e tutte le sue attività?')) return;
@@ -1764,13 +1780,51 @@ function moveActivity(id,di,ai,direction){
   save(); renderDetail();
 }
 
-// ====== VALIGIE ======
+// ====== VALIGIE (con categorie) ======
+function lugItemRowHTML(r,li,it,iti){
+  return `
+  <div class="litem ${it.done?'done':''}">
+    <button class="tick ${it.done?'on':''}" style="width:22px;height:22px;font-size:12px" onclick="toggleLugItem('${r.id}',${li},${iti})">${it.done?'✓':''}</button>
+    <span class="li-text" style="flex:1">${esc(it.text)}</span>
+    ${it.qty>1?`<span class="li-qty">x${it.qty}</span>`:''}
+    <div class="tools">
+      <button class="mini blue" style="width:22px;height:22px;font-size:12px" onclick="editLugItem('${r.id}',${li},${iti})">✏️</button>
+      <button class="mini danger" style="width:22px;height:22px;font-size:12px" onclick="deleteLugItem('${r.id}',${li},${iti})">✕</button>
+    </div>
+  </div>`;
+}
+function luggageGroupsHTML(r,l,li){
+  const items=(l.items||[]).map((it,iti)=>({it,iti}));
+  const cats=l.categories||[];
+  let html='';
+  cats.forEach((c,ci)=>{
+    const list=items.filter(x=>x.it.categoryId===c.id);
+    html+=`
+    <div class="lug-cat">
+      <strong>🏷️ ${esc(c.name)}</strong>
+      <span class="cnt">${list.length}</span>
+      <div class="lug-cat-tools">
+        <button class="mini blue" style="width:22px;height:22px;font-size:11px" onclick="editLugCategory('${r.id}',${li},${ci})" title="Rinomina">✏️</button>
+        <button class="mini danger" style="width:22px;height:22px;font-size:11px" onclick="deleteLugCategory('${r.id}',${li},${ci})" title="Elimina categoria">✕</button>
+      </div>
+    </div>
+    ${list.map(x=>lugItemRowHTML(r,li,x.it,x.iti)).join('')||'<div class="empty-mini" style="padding:2px 8px">Nessun oggetto qui.</div>'}`;
+  });
+  const unc=items.filter(x=>!x.it.categoryId || !cats.some(c=>c.id===x.it.categoryId));
+  if(unc.length || !cats.length){
+    if(cats.length) html+=`<div class="lug-cat none"><strong>📦 Senza categoria</strong><span class="cnt">${unc.length}</span></div>`;
+    html+=unc.map(x=>lugItemRowHTML(r,li,x.it,x.iti)).join('')||(cats.length?'':'<div class="empty-mini" style="padding:2px 8px">Nessun oggetto. Aggiungine uno!</div>');
+  }
+  return html;
+}
 function renderLuggageTab(r){
   return `
   <div class="card2">
     <h2 class="sec-title" style="margin-bottom:12px">🧳 Valigie</h2>
     <div class="lug-grid">
-      ${(r.luggage||[]).map((l,li)=>`
+      ${(r.luggage||[]).map((l,li)=>{
+        const cats=l.categories||[];
+        return `
         <div class="card lug ${l.type==='mano'?'mano':'stiva'}" style="padding:14px;position:relative">
           <div class="lug-actions">
             <button class="mini blue" onclick="editLuggage('${r.id}',${li})">✏️</button>
@@ -1782,26 +1836,23 @@ function renderLuggageTab(r){
             ${l.maxKg?`<span class="chip">⚖️ ${l.maxKg} kg</span>`:''}
             ${l.measures?`<span class="chip">📏 ${esc(l.measures)}</span>`:''}
           </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 4px">
+            <button class="btn xs" onclick="addLugCategory('${r.id}',${li})">🏷️ Aggiungi categoria</button>
+          </div>
           <div class="lug-items">
-            ${(l.items||[]).map((it,iti)=>`
-              <div class="litem ${it.done?'done':''}">
-                <button class="tick ${it.done?'on':''}" style="width:22px;height:22px;font-size:12px" onclick="toggleLugItem('${r.id}',${li},${iti})">${it.done?'✓':''}</button>
-                <span class="li-text" style="flex:1">${esc(it.text)}</span>
-                ${it.qty>1?`<span class="li-qty">x${it.qty}</span>`:''}
-                <div class="tools">
-                  <button class="mini blue" style="width:22px;height:22px;font-size:12px" onclick="editLugItem('${r.id}',${li},${iti})">✏️</button>
-                  <button class="mini danger" style="width:22px;height:22px;font-size:12px" onclick="deleteLugItem('${r.id}',${li},${iti})">✕</button>
-                </div>
-              </div>
-            `).join('')}
+            ${luggageGroupsHTML(r,l,li)}
           </div>
           <form class="inline-form mini-form" onsubmit="event.preventDefault();addLugItem('${r.id}',${li})">
             <input type="text" id="lugItemText_${li}" placeholder="Oggetto..." required>
             <input type="number" id="lugItemQty_${li}" placeholder="Qtà" class="qty" min="1">
+            ${cats.length?`<select id="lugItemCat_${li}" style="flex:0 0 140px;min-width:130px">
+              <option value="">📦 Senza categoria</option>
+              ${cats.map(c=>`<option value="${c.id}">🏷️ ${esc(c.name)}</option>`).join('')}
+            </select>`:''}
             <button class="btn primary xs" type="submit">➕</button>
           </form>
-        </div>
-      `).join('')}
+        </div>`;
+      }).join('')}
       <button class="card add-card" onclick="addLuggage('${r.id}')"><span>🧳</span> Aggiungi valigia</button>
     </div>
   </div>`;
@@ -1818,7 +1869,8 @@ function addLuggage(id){
     </div>
   `,()=>{
     const r=find(id); if(!r) return;
-    r.luggage.push({name:$('#lName').value.trim(),type:$('#lType').value,maxKg:$('#lKg').value,measures:$('#lMeas').value.trim(),items:[]});
+    if(!r.luggage) r.luggage=[];
+    r.luggage.push({name:$('#lName').value.trim(),type:$('#lType').value,maxKg:$('#lKg').value,measures:$('#lMeas').value.trim(),items:[],categories:[]});
     save(); closeModal(); renderDetail(); toast('Valigia aggiunta!');
   });
 }
@@ -1834,31 +1886,75 @@ function editLuggage(id,li){
       <div class="fld"><span>Misure</span><input type="text" id="lMeas" value="${esc(l.measures)}"></div>
     </div>
   `,()=>{
-    r.luggage[li].name=$('#lName').value.trim(); r.luggage[li].type=$('#lType').value;
-    r.luggage[li].maxKg=$('#lKg').value; r.luggage[li].measures=$('#lMeas').value.trim();
+    l.name=$('#lName').value.trim(); l.type=$('#lType').value;
+    l.maxKg=$('#lKg').value; l.measures=$('#lMeas').value.trim();
     save(); closeModal(); renderDetail(); toast('Valigia aggiornata!');
   });
 }
 function deleteLuggage(id,li){ if(!confirm('Eliminare questa valigia?')) return; const r=find(id); if(!r) return; r.luggage.splice(li,1); save(); renderDetail(); }
+
+function addLugCategory(id,li){
+  const r=find(id); const l=r?.luggage?.[li]; if(!l) return;
+  openModal('🏷️ Nuova categoria',`
+    <div class="fld"><span>Nome categoria</span><input type="text" id="lcName" required placeholder="es. Vestiti, Toilette, Elettronica"></div>
+  `,()=>{
+    const name=$('#lcName').value.trim(); if(!name) return;
+    if(!l.categories) l.categories=[];
+    if(l.categories.some(c=>c.name.toLowerCase()===name.toLowerCase())){ alert('Categoria già presente!'); return; }
+    l.categories.push({id:uid(),name});
+    save(); closeModal(); renderDetail(); toast('Categoria creata! 🏷️');
+  });
+}
+function editLugCategory(id,li,ci){
+  const r=find(id); const l=r?.luggage?.[li]; const c=l?.categories?.[ci]; if(!c) return;
+  openModal('✏️ Rinomina categoria',`
+    <div class="fld"><span>Nome categoria</span><input type="text" id="lcName" value="${esc(c.name)}" required></div>
+  `,()=>{
+    const name=$('#lcName').value.trim(); if(!name) return;
+    if(l.categories.some((x,xi)=>xi!==ci && x.name.toLowerCase()===name.toLowerCase())){ alert('Nome già presente!'); return; }
+    c.name=name;
+    save(); closeModal(); renderDetail(); toast('Categoria aggiornata!');
+  });
+}
+function deleteLugCategory(id,li,ci){
+  const r=find(id); const l=r?.luggage?.[li]; const c=l?.categories?.[ci]; if(!c) return;
+  if(!confirm(`Eliminare la categoria "${c.name}"?\nGli oggetti al suo interno torneranno "Senza categoria" (non vengono eliminati).`)) return;
+  (l.items||[]).forEach(it=>{ if(it.categoryId===c.id) it.categoryId=''; });
+  l.categories.splice(ci,1);
+  save(); renderDetail(); toast('Categoria rimossa');
+}
+
 function addLugItem(id,li){
-  const text=$('#lugItemText_'+li).value.trim();
-  const qty=parseInt($('#lugItemQty_'+li).value)||1;
-  if(!text) return;
-  const r=find(id); if(!r) return; r.luggage[li].items.push({text,qty,done:false});
+  const r=find(id); if(!r) return;
+  const l=r.luggage?.[li]; if(!l) return;
+  const text=$('#lugItemText_'+li)?.value.trim(); if(!text) return;
+  const qty=Math.max(1,parseInt($('#lugItemQty_'+li)?.value)||1);
+  const categoryId=$('#lugItemCat_'+li)?.value||'';
+  if(!l.items) l.items=[];   // ← fix bug Firebase (array vuoti rimossi)
+  l.items.push({text,qty,done:false,categoryId});
   save(); renderDetail();
 }
 function editLugItem(id,li,iti){
-  const r=find(id); const it=r?.luggage?.[li]?.items?.[iti]; if(!it) return;
+  const r=find(id); const l=r?.luggage?.[li]; const it=l?.items?.[iti]; if(!it) return;
+  const cats=l.categories||[];
   openModal('✏️ Modifica oggetto',`
     <div class="fld"><span>Oggetto</span><input type="text" id="liText" value="${esc(it.text)}" required></div>
     <div class="fld"><span>Quantità</span><input type="number" id="liQty" value="${it.qty||1}" min="1"></div>
+    ${cats.length?`<div class="fld"><span>Categoria</span>
+      <select id="liCat">
+        <option value="">📦 Senza categoria</option>
+        ${cats.map(c=>`<option value="${c.id}" ${it.categoryId===c.id?'selected':''}>🏷️ ${esc(c.name)}</option>`).join('')}
+      </select>
+    </div>`:''}
   `,()=>{
-    r.luggage[li].items[iti].text=$('#liText').value.trim(); r.luggage[li].items[iti].qty=parseInt($('#liQty').value)||1;
+    it.text=$('#liText').value.trim();
+    it.qty=Math.max(1,parseInt($('#liQty').value)||1);
+    if($('#liCat')) it.categoryId=$('#liCat').value||'';
     save(); closeModal(); renderDetail(); toast('Oggetto aggiornato!');
   });
 }
-function toggleLugItem(id,li,iti){ const r=find(id); if(!r) return; r.luggage[li].items[iti].done=!r.luggage[li].items[iti].done; save(); renderDetail(); }
-function deleteLugItem(id,li,iti){ const r=find(id); if(!r) return; r.luggage[li].items.splice(iti,1); save(); renderDetail(); }
+function toggleLugItem(id,li,iti){ const r=find(id); const it=r?.luggage?.[li]?.items?.[iti]; if(!it) return; it.done=!it.done; save(); renderDetail(); }
+function deleteLugItem(id,li,iti){ const r=find(id); if(!r||!r.luggage[li]) return; r.luggage[li].items.splice(iti,1); save(); renderDetail(); }
 
 // ====== SPESE & SALDI ======
 function payerFieldHTML(r,x){
@@ -1970,6 +2066,7 @@ function addExpense(id){
     ${payerFieldHTML(r,null)}
   `,()=>{
     const p=collectPayer(r);
+    if(!r.expenses) r.expenses=[];
     r.expenses.push({desc:$('#xDesc').value.trim(),amount:num($('#xAmt').value),payerId:p.payerId,payer:p.payer});
     save(); closeModal(); renderDetail(); toast('Spesa aggiunta!');
   });
@@ -2190,6 +2287,9 @@ window.moveActivity = moveActivity;
 window.addLuggage = addLuggage;
 window.editLuggage = editLuggage;
 window.deleteLuggage = deleteLuggage;
+window.addLugCategory = addLugCategory;
+window.editLugCategory = editLugCategory;
+window.deleteLugCategory = deleteLugCategory;
 window.addLugItem = addLugItem;
 window.editLugItem = editLugItem;
 window.toggleLugItem = toggleLugItem;
