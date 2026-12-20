@@ -312,8 +312,11 @@ input:focus,select:focus,textarea:focus{outline:3px solid var(--ring);outline-of
 .lug-head strong{font-family:'Space Grotesk';font-size:.95rem;min-width:0;overflow-wrap:anywhere}
 .lug-items{display:flex;flex-direction:column;gap:6px;margin-top:2px}
 .lug-cat{display:flex;align-items:center;gap:8px;margin:8px 0 2px;padding:6px 9px;border-radius:10px;
-  background:color-mix(in srgb,var(--sky) 9%,var(--card2));border:1px dashed var(--line2)}
+  background:color-mix(in srgb,var(--sky) 9%,var(--card2));border:1px dashed var(--line2);cursor:pointer;user-select:none;transition:.15s}
+.lug-cat:hover{border-color:var(--sky)}
 .lug-cat.none{background:var(--card2)}
+.lug-cat .chev{font-size:.85rem;color:var(--soft);transition:transform .2s;flex:none}
+.lug-cat.closed .chev{transform:rotate(-90deg)}
 .lug-cat strong{font-family:'Space Grotesk';font-size:.82rem;flex:1;min-width:0;overflow-wrap:anywhere}
 .lug-cat .cnt{font-size:.72rem;color:var(--soft);font-weight:700}
 .lug-cat-tools{display:flex;gap:4px}
@@ -555,8 +558,8 @@ const db = getDatabase(app);
 const dbRef = ref(db, 'plansandtrips_data');
 
 // ====== STATE & UTILS ======
-const EMOJIS_P=['🎯','🚀','📚','💪','🎨','🏃','🎸','🌱','🧠','🍀'];
-const EMOJIS_T=['✈️','🏖️','🏔️','🏙️','🚗','🚆','🏝️','⛺','🌋','🗽'];
+const EMOJIS_P=['🎯','🚀','','💪','🎨','🏃','🎸','🌱','','🍀'];
+const EMOJIS_T=['✈️','🏖️','🏔️','🏙️','🚗','','🏝️','⛺','🌋',''];
 const TRANSPORT_INFO={
   plane:{icon:'✈️',label:'Aereo',color:'blue'},
   car:{icon:'🚗',label:'Auto propria',color:'mint'},
@@ -572,6 +575,8 @@ let modalCb = null;
 let firebaseReady = false;
 let unlocked = false;
 let loadTimeout = null;
+// Categorie valigia chiuse (stato UI di sessione, non salvato su Firebase)
+const lugCollapsed = new Set();
 
 function num(v){
   if(v===null||v===undefined||v==='') return 0;
@@ -697,8 +702,7 @@ function advanceBadgeHTML(paid, share, n){
   return '';
 }
 
-// NOTA: Firebase NON salva gli array vuoti. Qui inizializziamo gli array mancanti
-// solo in memoria (senza marcarli "changed"), altrimenti si innescherebbe un loop di scritture.
+// NOTA: Firebase NON salva gli array vuoti: inizializziamo in memoria senza marcarli "changed".
 function migrateRoadmap(r){
   let changed = false;
   if(r.type!=='trip') return false;
@@ -730,7 +734,6 @@ function migrateRoadmap(r){
     if(td[k]!==undefined){ const c=num(td[k]); if(td[k]!==c){ td[k]=c; changed=true; } }
   });
 
-  // Valigie: garantisce items + categorie (fix bug "non aggiunge oggetti")
   if(!r.luggage) r.luggage=[];
   r.luggage=r.luggage.map(l=>({
     ...l,
@@ -1610,7 +1613,7 @@ function renderRestaurantsTab(r){
     </div>`:''}
     ${list.map((rs,i)=>`
       <div class="card rest ${rs.visited?'visited':''}">
-        <div class="rest-ico">${rs.visited?'😋':'🍽️'}</div>
+        <div class="rest-ico">${rs.visited?'😋':'️'}</div>
         <div class="rest-main">
           <strong>${esc(rs.name)}</strong>
           ${rs.link?`<a href="${esc(linkify(rs.link))}" target="_blank" rel="noopener" class="h-link">📍 Vedi posizione</a>`:''}
@@ -1780,7 +1783,7 @@ function moveActivity(id,di,ai,direction){
   save(); renderDetail();
 }
 
-// ====== VALIGIE (con categorie) ======
+// ====== VALIGIE (categorie a scomparsa + aggiunta dentro categoria) ======
 function lugItemRowHTML(r,li,it,iti){
   return `
   <div class="litem ${it.done?'done':''}">
@@ -1793,29 +1796,61 @@ function lugItemRowHTML(r,li,it,iti){
     </div>
   </div>`;
 }
+function lugCatFormHTML(r,li,catId){
+  return `
+  <form class="inline-form mini-form" onsubmit="event.preventDefault();addLugItemCat('${r.id}',${li},'${catId}')">
+    <input type="text" id="lugCatText_${li}_${catId}" placeholder="Oggetto..." required>
+    <input type="number" id="lugCatQty_${li}_${catId}" placeholder="Qtà" class="qty" min="1">
+    <button class="btn primary xs" type="submit">➕</button>
+  </form>`;
+}
 function luggageGroupsHTML(r,l,li){
   const items=(l.items||[]).map((it,iti)=>({it,iti}));
   const cats=l.categories||[];
   let html='';
   cats.forEach((c,ci)=>{
+    const key=r.id+'|'+li+'|'+c.id;
+    const closed=lugCollapsed.has(key);
     const list=items.filter(x=>x.it.categoryId===c.id);
     html+=`
-    <div class="lug-cat">
+    <div class="lug-cat ${closed?'closed':''}" onclick="toggleLugCat('${key}')" title="Apri/chiudi">
+      <span class="chev">▾</span>
       <strong>🏷️ ${esc(c.name)}</strong>
       <span class="cnt">${list.length}</span>
       <div class="lug-cat-tools">
-        <button class="mini blue" style="width:22px;height:22px;font-size:11px" onclick="editLugCategory('${r.id}',${li},${ci})" title="Rinomina">✏️</button>
-        <button class="mini danger" style="width:22px;height:22px;font-size:11px" onclick="deleteLugCategory('${r.id}',${li},${ci})" title="Elimina categoria">✕</button>
+        <button class="mini blue" style="width:22px;height:22px;font-size:11px" onclick="event.stopPropagation();editLugCategory('${r.id}',${li},${ci})" title="Rinomina">✏️</button>
+        <button class="mini danger" style="width:22px;height:22px;font-size:11px" onclick="event.stopPropagation();deleteLugCategory('${r.id}',${li},${ci})" title="Elimina categoria">✕</button>
       </div>
-    </div>
-    ${list.map(x=>lugItemRowHTML(r,li,x.it,x.iti)).join('')||'<div class="empty-mini" style="padding:2px 8px">Nessun oggetto qui.</div>'}`;
+    </div>`;
+    if(!closed){
+      html+=list.map(x=>lugItemRowHTML(r,li,x.it,x.iti)).join('')||'<div class="empty-mini" style="padding:2px 8px">Nessun oggetto qui.</div>';
+      html+=lugCatFormHTML(r,li,c.id);
+    }
   });
   const unc=items.filter(x=>!x.it.categoryId || !cats.some(c=>c.id===x.it.categoryId));
-  if(unc.length || !cats.length){
-    if(cats.length) html+=`<div class="lug-cat none"><strong>📦 Senza categoria</strong><span class="cnt">${unc.length}</span></div>`;
-    html+=unc.map(x=>lugItemRowHTML(r,li,x.it,x.iti)).join('')||(cats.length?'':'<div class="empty-mini" style="padding:2px 8px">Nessun oggetto. Aggiungine uno!</div>');
+  if(cats.length){
+    if(unc.length){
+      const key=r.id+'|'+li+'|__none__';
+      const closed=lugCollapsed.has(key);
+      html+=`
+      <div class="lug-cat none ${closed?'closed':''}" onclick="toggleLugCat('${key}')" title="Apri/chiudi">
+        <span class="chev">▾</span>
+        <strong>📦 Senza categoria</strong>
+        <span class="cnt">${unc.length}</span>
+      </div>`;
+      if(!closed){
+        html+=unc.map(x=>lugItemRowHTML(r,li,x.it,x.iti)).join('');
+        html+=lugCatFormHTML(r,li,'__none__');
+      }
+    }
+  } else {
+    html+=unc.map(x=>lugItemRowHTML(r,li,x.it,x.iti)).join('')||'<div class="empty-mini" style="padding:2px 8px">Nessun oggetto. Aggiungine uno!</div>';
   }
   return html;
+}
+function toggleLugCat(key){
+  if(lugCollapsed.has(key)) lugCollapsed.delete(key); else lugCollapsed.add(key);
+  renderDetail();
 }
 function renderLuggageTab(r){
   return `
@@ -1842,15 +1877,12 @@ function renderLuggageTab(r){
           <div class="lug-items">
             ${luggageGroupsHTML(r,l,li)}
           </div>
+          ${cats.length?'':`
           <form class="inline-form mini-form" onsubmit="event.preventDefault();addLugItem('${r.id}',${li})">
             <input type="text" id="lugItemText_${li}" placeholder="Oggetto..." required>
             <input type="number" id="lugItemQty_${li}" placeholder="Qtà" class="qty" min="1">
-            ${cats.length?`<select id="lugItemCat_${li}" style="flex:0 0 140px;min-width:130px">
-              <option value="">📦 Senza categoria</option>
-              ${cats.map(c=>`<option value="${c.id}">🏷️ ${esc(c.name)}</option>`).join('')}
-            </select>`:''}
             <button class="btn primary xs" type="submit">➕</button>
-          </form>
+          </form>`}
         </div>`;
       }).join('')}
       <button class="card add-card" onclick="addLuggage('${r.id}')"><span>🧳</span> Aggiungi valigia</button>
@@ -1929,9 +1961,17 @@ function addLugItem(id,li){
   const l=r.luggage?.[li]; if(!l) return;
   const text=$('#lugItemText_'+li)?.value.trim(); if(!text) return;
   const qty=Math.max(1,parseInt($('#lugItemQty_'+li)?.value)||1);
-  const categoryId=$('#lugItemCat_'+li)?.value||'';
-  if(!l.items) l.items=[];   // ← fix bug Firebase (array vuoti rimossi)
-  l.items.push({text,qty,done:false,categoryId});
+  if(!l.items) l.items=[];
+  l.items.push({text,qty,done:false,categoryId:''});
+  save(); renderDetail();
+}
+function addLugItemCat(id,li,catId){
+  const r=find(id); if(!r) return;
+  const l=r.luggage?.[li]; if(!l) return;
+  const text=$('#lugCatText_'+li+'_'+catId)?.value.trim(); if(!text) return;
+  const qty=Math.max(1,parseInt($('#lugCatQty_'+li+'_'+catId)?.value)||1);
+  if(!l.items) l.items=[];
+  l.items.push({text,qty,done:false,categoryId:catId==='__none__'?'':catId});
   save(); renderDetail();
 }
 function editLugItem(id,li,iti){
@@ -2290,7 +2330,9 @@ window.deleteLuggage = deleteLuggage;
 window.addLugCategory = addLugCategory;
 window.editLugCategory = editLugCategory;
 window.deleteLugCategory = deleteLugCategory;
+window.toggleLugCat = toggleLugCat;
 window.addLugItem = addLugItem;
+window.addLugItemCat = addLugItemCat;
 window.editLugItem = editLugItem;
 window.toggleLugItem = toggleLugItem;
 window.deleteLugItem = deleteLugItem;
