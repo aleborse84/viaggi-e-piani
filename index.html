@@ -2345,7 +2345,7 @@
       let unlocked = false;
       let loadTimeout = null;
       // Categorie valigia chiuse (stato UI di sessione, non salvato su Firebase)
-      const lugCollapsed = new Set();
+      const lugExpanded = new Set();
 
       function num(v) {
         if (v === null || v === undefined || v === "") return 0;
@@ -4390,7 +4390,7 @@
         let html = "";
         cats.forEach((c, ci) => {
           const key = r.id + "|" + li + "|" + c.id;
-          const closed = lugCollapsed.has(key);
+          const closed=!lugExpanded.has(key);
           const list = items.filter((x) => x.it.categoryId === c.id);
           html += `
     <div class="lug-cat ${closed ? "closed" : ""}" onclick="toggleLugCat('${key}')" title="Apri/chiudi">
@@ -4416,7 +4416,7 @@
         if (cats.length) {
           if (unc.length) {
             const key = r.id + "|" + li + "|__none__";
-            const closed = lugCollapsed.has(key);
+            const closed=!lugExpanded.has(key);
             html += `
       <div class="lug-cat none ${closed ? "closed" : ""}" onclick="toggleLugCat('${key}')" title="Apri/chiudi">
         <span class="chev">▾</span>
@@ -4437,9 +4437,8 @@
         }
         return html;
       }
-      function toggleLugCat(key) {
-        if (lugCollapsed.has(key)) lugCollapsed.delete(key);
-        else lugCollapsed.add(key);
+      function toggleLugCat(key){
+        if(lugExpanded.has(key)) lugExpanded.delete(key); else lugExpanded.add(key);
         renderDetail();
       }
       function renderLuggageTab(r) {
